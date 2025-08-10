@@ -165,15 +165,25 @@ namespace AllowToolInstantHaul
 
         public static bool TryFindBestBetterStoreCellFor(Thing t, Pawn carrier, Map map, StoragePriority currentPriority, Faction faction, out IntVec3 foundCell, bool needAccurateResult = true)
         {
+	        List<SlotGroup> allGroupsListInPriorityOrder = map.haulDestinationManager.AllGroupsListInPriorityOrder;
+	        if (allGroupsListInPriorityOrder.Count == 0)
+	        {
+		        foundCell = IntVec3.Invalid;
+		        return false;
+	        }
             StoragePriority storagePriority = currentPriority;
             float num = 2.14748365E+09f;
             IntVec3 result = IntVec3.Invalid;
-            foreach (var slotGroup in map.haulDestinationManager.AllGroupsListInPriorityOrder)
+            foreach (var slotGroup in allGroupsListInPriorityOrder)
             {
                 StoragePriority priority = slotGroup.Settings.Priority;
                 if (priority < storagePriority || priority <= currentPriority)
                     break;
-                TryFindBestBetterStoreCellForWorker(t, carrier, map, faction, slotGroup, needAccurateResult, ref result, ref num, ref storagePriority);
+                Thing thing = slotGroup.parent as Thing;
+                if ((thing == null || thing.Faction == faction) && slotGroup.parent.HaulDestinationEnabled)
+                {
+	                TryFindBestBetterStoreCellForWorker(t, carrier, map, faction, slotGroup, needAccurateResult, ref result, ref num, ref storagePriority);
+                }
             }
             if (!result.IsValid)
             {
@@ -190,9 +200,9 @@ namespace AllowToolInstantHaul
             {
                 return;
             }
-            if (!slotGroup.parent.Accepts(t))
+            if (!slotGroup.Settings.AllowedToAccept(t))
             {
-                return;
+	            return;
             }
             IntVec3 a = t.SpawnedOrAnyParentSpawned ? t.PositionHeld : carrier.PositionHeld;
             int count = slotGroup.CellsList.Count;
@@ -220,61 +230,62 @@ namespace AllowToolInstantHaul
             {
                 return false;
             }
-            
+
             if (!(bool) _noStorageBlockersInMethod.Invoke(null, new object[] { c, map, t }))
             {
                 Log.Warning("Storage blockers found at " + c + " for " + t);
                 return false;
             }
+
             if (carrier != null)
             {
                 if (!carrier.CanReserveNew(c))
                 {
-                    Log.Warning("Carrier " + carrier + " can't reserve new at " + c);
                     return false;
                 }
             }
-            else if (faction != null)
+            else if (faction != null && map.reservationManager.IsReservedByAnyoneOf(c, faction))
             {
-                var pawn = GetReservationClaimant(map.reservationManager, c, faction);
-                if (pawn != null)
-                {
-                    // Pawn Drone, ProjectRimFactory.Drones.Pawn_Drone, PRFDrone, Dorks
-                    Log.Warning("Pawn " + pawn + ", " + pawn.def.thingClass.FullName + ", " + pawn.def.defName + ", " + pawn.Faction + " already reserved " + c);
-                    //return false;
-                }
+	            // Pawn Drone, ProjectRimFactory.Drones.Pawn_Drone, PRFDrone, Dorks
+	            //Log.Warning("Pawn " + pawn + ", " + pawn.def.thingClass.FullName + ", " + pawn.def.defName + ", " + pawn.Faction + " already reserved " + c);
+	            //return false;
             }
             if (c.ContainsStaticFire(map))
             {
-                Log.Message("Fire at " + c);
                 return false;
             }
-            List<Thing> thingList = c.GetThingList(map);
-            for (int i = 0; i < thingList.Count; i++)
+            foreach (var thing in c.GetThingList(map))
             {
-                if (thingList[i] is IConstructible && GenConstruct.BlocksConstruction(thingList[i], t))
-                {
-                    Log.Warning("BlocksConstruction at " + c);
-                    return false;
-                }
+	            if (thing is IConstructible && GenConstruct.BlocksConstruction(thing, t))
+	            {
+		            return false;
+	            }
             }
-            return carrier == null || carrier.Map.reachability.CanReach(t.SpawnedOrAnyParentSpawned ? t.PositionHeld : carrier.PositionHeld, c, PathEndMode.ClosestTouch, TraverseParms.For(carrier, Danger.Deadly, TraverseMode.ByPawn, false, false, false));
-        }
-        
-        public static Pawn GetReservationClaimant(ReservationManager reservationManager, LocalTargetInfo target, Faction faction)
-        {
-            if (!target.IsValid)
+            if (carrier != null)
             {
-                return null;
+	            Thing spawnedParentOrMe = t.SpawnedParentOrMe;
+	            IntVec3 start;
+	            if (spawnedParentOrMe != null)
+	            {
+		            if (spawnedParentOrMe != t && spawnedParentOrMe.def.hasInteractionCell)
+		            {
+			            start = spawnedParentOrMe.InteractionCell;
+		            }
+		            else
+		            {
+			            start = spawnedParentOrMe.Position;
+		            }
+	            }
+	            else
+	            {
+		            start = carrier.PositionHeld;
+	            }
+	            if (!carrier.Map.reachability.CanReach(start, c, PathEndMode.ClosestTouch, TraverseParms.For(carrier, Danger.Deadly, TraverseMode.ByPawn, false, false, false, true)))
+	            {
+		            return false;
+	            }
             }
-            foreach (var reservation in reservationManager.ReservationsReadOnly)
-            {
-                if (reservation.Target == target && reservation.Claimant.Faction == faction)
-                {
-                    return reservation.Claimant;
-                }
-            }
-            return null;
+            return true;
         }
     }
 }
